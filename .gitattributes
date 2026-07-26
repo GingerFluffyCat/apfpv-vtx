@@ -1,0 +1,9 @@
+# VTX runs busybox/ash — every text file here MUST stay LF or it breaks on-board.
+* text=auto eol=lf
+*.sh text eol=lf
+*.cgi text eol=lf
+adapter text eol=lf
+rc.local text eol=lf
+S40network text eol=lf
+# Prebuilt ARM binary: never touch.
+vtx-aalink-udp/aalink_udp binary
