@@ -8,10 +8,10 @@ Four **independent** tools — run only the ones you want:
 
 | Tool | What it does | Run it if… |
 |------|--------------|-----------|
-| `vtx-apply-wlan-channel.sh` | Wi-Fi **band/channel** fix (core `adapter`) + the channel UI | **EU users** who want 5.2 GHz UNII-1 (20 MHz ch36 / 40 MHz ch36–40) |
-| `vtx-apply-webui-extras.sh` | Extra **web UI** tuning (LQ consideration, retry sliders, MCS caps, throughput, video, CPU-OC, serial…) | you want the tuning dashboard *(region-agnostic)* |
-| `vtx-osd-mode.sh` | Switch OSD to **ground mode** (clean video + MSP forwarding) | you want ground-drawn OSD, raw recording, voice alerts *(region-agnostic)* |
-| `vtx-aalink-udp/` | Push aalink stats to the ground station over UDP | you want the aalink status line on the ground *(region-agnostic)* |
+| `vtx-apply-wlan-channel.sh` | Wi-Fi **band/channel** fix (core `adapter`) + the channel UI | you want 20 MHz on ch36 or 40 MHz on ch36–40 to work |
+| `vtx-apply-webui-extras.sh` | Extra **web UI** tuning (LQ consideration, retry sliders, MCS caps, throughput, video, CPU-OC, serial…) | you want the tuning dashboard |
+| `vtx-osd-mode.sh` | Switch OSD to **ground mode** (clean video + MSP forwarding) | you want ground-drawn OSD, raw recording, voice alerts |
+| `vtx-aalink-udp/` | Push aalink stats to the ground station over UDP | you want the aalink status line on the ground |
 
 They are **not** a required sequence and they do **not** force a channel or
 bandwidth on you. Each is re-appliable after a reflash.
@@ -27,18 +27,15 @@ which backend it finds**, so they compose in any order:
 | `vtx-apply-webui-extras.sh` only | extras-only dashboard (tuning controls) |
 | **both** | the **full** dashboard |
 
-So an EU user who wants both runs both; a non-EU user who only wants the tuning
-UI runs just the extras script and skips the (EU) band/channel fix entirely.
+Want both? Run both. Only want the tuning UI? Run just the extras script and skip
+the band/channel fix. Only want working ch36 at 20/40 MHz? Run just the first.
 
-> **The Wi-Fi fix is an EU-channel enablement — skip it if you don't need it.**
-> It makes the AP come up correctly on the **5.2 GHz UNII-1** band — **20 MHz on
-> ch36**, and **40 MHz on ch36–40** — which is what's legal to fly in the EU (on
-> stock greg the AP silently falls back to 20 MHz / refuses those HT40+VHT
-> pairings). **If you don't apply it**, you keep the stock image as-is: the full
-> channel list to pick from and no EU restriction — which is what non-EU users
-> want. So this script is only interesting if you specifically want the legal EU
-> 5.2 GHz channels. The OSD-ground and aalink tools below are region-agnostic and
-> work either way.
+> **The Wi-Fi fix just enables those channels.** It makes the AP come up
+> correctly for **20 MHz on ch36** and **40 MHz on ch36–40** — on stock greg the
+> AP silently falls back to 20 MHz / refuses those HT40+VHT pairings, so they
+> don't work. If you don't need those specific channels, skip it and keep the
+> stock image with its full channel list. The OSD-ground and aalink tools work
+> either way.
 
 ## Start from greg APFPV 10.2
 
@@ -85,7 +82,7 @@ ssh root@192.168.1.20 'sh /tmp/vtx-osd-mode.sh ground'   # 'ground' acts on this
 
 ## 1a. Wi-Fi band/channel fix + channel UI — `vtx-apply-wlan-channel.sh`
 
-The **EU** enablement (does **not** touch OSD/video). Pushes:
+Enables **20 MHz on ch36** and **40 MHz on ch36–40** (does **not** touch OSD/video). Pushes:
 
 - `vtx-wlan-webui/adapter` — the core fix: per-channel VHT80 center-frequency
   index (without it hostapd rejects 80 MHz — "Wrong coupling between HT and
@@ -108,7 +105,7 @@ across reboots.
 
 ## 1b. Extra web UI tuning — `vtx-apply-webui-extras.sh`
 
-The rest of the dashboard, **no Wi-Fi band/channel change** (region-agnostic).
+The rest of the dashboard, **no Wi-Fi band/channel change**.
 Pushes:
 
 - `aalinkFPV-conf.cgi` — **LQ Consideration** (MCS source), the **two retry-limit
