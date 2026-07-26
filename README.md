@@ -16,12 +16,15 @@ They are **not** a required sequence and they do **not** force a channel or
 bandwidth on you. Want only the web UI? Run just the first. Only ground mode?
 Run just the second. Each is re-appliable after a reflash.
 
-> **The Wi-Fi fix is mainly for EU users.** It makes the AP come up correctly on
-> the **5.2 GHz UNII-1** band — **20 MHz on ch36**, and **40 MHz on ch36–40** —
-> which is what's legal to fly in the EU. On stock greg the AP silently falls
-> back to 20 MHz (or refuses 80 MHz) on those channels; this fixes that. If your
-> region uses different channels (e.g. US 5.8 GHz), you don't need this fix —
-> skip it and just run the OSD-ground and aalink tools, which are region-agnostic.
+> **The Wi-Fi fix is an EU-channel enablement — skip it if you don't need it.**
+> It makes the AP come up correctly on the **5.2 GHz UNII-1** band — **20 MHz on
+> ch36**, and **40 MHz on ch36–40** — which is what's legal to fly in the EU (on
+> stock greg the AP silently falls back to 20 MHz / refuses those HT40+VHT
+> pairings). **If you don't apply it**, you keep the stock image as-is: the full
+> channel list to pick from and no EU restriction — which is what non-EU users
+> want. So this script is only interesting if you specifically want the legal EU
+> 5.2 GHz channels. The OSD-ground and aalink tools below are region-agnostic and
+> work either way.
 
 ## Start from greg APFPV 10.2
 
