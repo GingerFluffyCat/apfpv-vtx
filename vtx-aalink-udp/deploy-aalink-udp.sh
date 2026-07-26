@@ -14,12 +14,12 @@
 #   GS_IP must be the SAME host msposd forwards MSP to (192.168.0.10 in AP mode),
 #   because that is the ground station. aalink uses port 14551, MSP uses 14550.
 #
-# Usage:  ./deploy-aalink-udp.sh [gs-ip=192.168.0.10] [vtx-host=192.168.178.50]
+# Usage:  ./deploy-aalink-udp.sh [gs-ip=192.168.0.10] [vtx-host=192.168.0.1]
 # ---------------------------------------------------------------------------
 set -uo pipefail
 
 GS_IP="${1:-192.168.0.10}"
-VTX="${2:-${VTX:-192.168.178.50}}"
+VTX="${2:-${VTX:-192.168.0.1}}"
 PORT="${PORT:-14551}"
 PASS="${VTX_PASS:-12345}"
 PLINK="${PLINK:-/c/Program Files/PuTTY/plink.exe}"

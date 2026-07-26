@@ -25,11 +25,11 @@
 #   ./vtx-apply-wlan-channel.sh apply    # push files + restart networking
 #   ./vtx-apply-wlan-channel.sh status
 #
-# VTX address: VTX= env (default 192.168.178.50). Login root / 12345 (VTX_PASS=).
+# VTX address: VTX= env (default 192.168.0.1). Login root / 12345 (VTX_PASS=).
 # ---------------------------------------------------------------------------
 set -uo pipefail
 
-VTX="${VTX:-192.168.178.50}"
+VTX="${VTX:-192.168.0.1}"
 PASS="${VTX_PASS:-12345}"
 PLINK="${PLINK:-/c/Program Files/PuTTY/plink.exe}"
 PSCP="${PSCP:-/c/Program Files/PuTTY/pscp.exe}"

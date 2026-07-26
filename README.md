@@ -45,15 +45,17 @@ comes up and video streams, then apply whichever scripts you need on top.
 
 ## Setting the VTX address & running the scripts
 
-Every script takes the VTX address as a parameter — via the `VTX=` env var (all
-scripts), and `vtx-osd-mode.sh` also accepts it positionally. Default is
-`192.168.178.50`.
+Default addresses (APFPV AP mode): the **VTX is `192.168.0.1`** and the **ground
+station / VRX (reception) is `192.168.0.10`**. Every script takes the VTX address
+as a parameter — via the `VTX=` env var (all scripts), and `vtx-osd-mode.sh` also
+accepts it positionally — and the ground-station address via `GS_IP=` (default
+`192.168.0.10`). You only need to override these if your setup differs.
 
 ```sh
-VTX=192.168.1.20 ./vtx-apply-wlan-channel.sh apply
-VTX=192.168.1.20 ./vtx-apply-webui-extras.sh apply
-VTX=192.168.1.20 ./vtx-osd-mode.sh ground
-./vtx-osd-mode.sh ground 192.168.1.20            # positional form
+VTX=192.168.0.1 ./vtx-apply-wlan-channel.sh apply
+VTX=192.168.0.1 ./vtx-apply-webui-extras.sh apply
+VTX=192.168.0.1 ./vtx-osd-mode.sh ground
+./vtx-osd-mode.sh ground 192.168.0.1            # positional form
 ```
 
 **Running from a PC (default).** The scripts drive the VTX over SSH using
@@ -61,7 +63,7 @@ PuTTY's `plink`/`pscp`. Override the binaries if yours live elsewhere or you're
 on Linux/macOS:
 
 ```sh
-PLINK=/usr/bin/ssh PSCP=/usr/bin/scp VTX=192.168.1.20 ./vtx-osd-mode.sh ground
+PLINK=/usr/bin/ssh PSCP=/usr/bin/scp VTX=192.168.0.1 ./vtx-osd-mode.sh ground
 ```
 
 The host key is **discovered** on first contact (each reflash regenerates the
@@ -72,8 +74,8 @@ board's dropbear key), so no fingerprint is pinned. Login is `root` / `12345`
 air unit and run it locally over SSH — handy if you don't have PuTTY:
 
 ```sh
-scp vtx-osd-mode.sh root@192.168.1.20:/tmp/
-ssh root@192.168.1.20 'sh /tmp/vtx-osd-mode.sh ground'   # 'ground' acts on this board
+scp vtx-osd-mode.sh root@192.168.0.1:/tmp/
+ssh root@192.168.0.1 'sh /tmp/vtx-osd-mode.sh ground'   # 'ground' acts on this board
 ```
 
 (The scripts are POSIX `sh`-compatible for the on-board busybox shell.)

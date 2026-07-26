@@ -21,11 +21,11 @@
 set -uo pipefail
 
 MODE="${1:-status}"
-# VTX address: positional $2, or VTX= env, else the default. (LAN address;
-# 192.168.0.1 in AP mode.)  e.g.  ./vtx-osd-mode.sh ground 192.168.1.20
-#                            or   VTX=192.168.1.20 ./vtx-osd-mode.sh ground
-VTX="${2:-${VTX:-192.168.178.50}}"
-GS_IP="${GS_IP:-192.168.0.10}"      # ground station, i.e. where MSP is sent
+# VTX address: positional $2, or VTX= env, else the default 192.168.0.1 (the VTX
+# in AP mode).  e.g.  ./vtx-osd-mode.sh ground        (uses 192.168.0.1)
+#               or    ./vtx-osd-mode.sh ground 192.168.0.1
+VTX="${2:-${VTX:-192.168.0.1}}"
+GS_IP="${GS_IP:-192.168.0.10}"      # ground station (VRX) — where MSP/aalink are sent
 PLINK="${PLINK:-/c/Program Files/PuTTY/plink.exe}"
 PASS="${VTX_PASS:-12345}"
 # Host key: every reflash regenerates the board's dropbear key, so discover it on
