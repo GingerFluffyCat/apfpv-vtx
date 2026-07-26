@@ -34,6 +34,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # IGNORES -o (no MSP forwarding at all), so ground mode installs this patched
 # build. Shipped in the repo; skip the swap if it's missing.
 MSPOSD_PATCHED="$HERE/vtx-msposd/msposd_patched"
+# The stock (non-forwarding) msposd2, shipped as a fallback so 'stock' can restore
+# the original even if the on-board /usr/bin/msposd.stock backup is missing.
+MSPOSD_STOCK="$HERE/vtx-msposd/msposd_stock"
 # Host key: every reflash regenerates the board's dropbear key, so discover it on
 # first contact (plink -batch prints the SHA256 for an unknown key) rather than
 # pinning one. Override with HOSTKEY=SHA256:... to pin explicitly.
@@ -121,10 +124,18 @@ EOF
 # --------------------------------------------------------------------- stock
 stock)
   echo "== switching VTX $VTX to STOCK (VTX-rendered OSD) mode =="
+  # Upload the shipped stock binary as a fallback, in case the on-board backup
+  # (/usr/bin/msposd.stock, made at ground time) is missing.
+  [ -f "$MSPOSD_STOCK" ] && cp_vtx "$MSPOSD_STOCK" /usr/bin/msposd.stock.shipped 2>/dev/null
   sh_vtx <<'EOF'
 set -u
-# 0. msposd binary: restore the stock build if ground mode swapped it in.
-[ -f /usr/bin/msposd.stock ] && { cp /usr/bin/msposd.stock /usr/bin/msposd; chmod +x /usr/bin/msposd; }
+# 0. msposd binary: restore the stock build. Prefer the on-board backup made at
+#    ground time (the exact original); fall back to the shipped stock binary.
+if [ -f /usr/bin/msposd.stock ]; then
+    cp /usr/bin/msposd.stock /usr/bin/msposd; chmod +x /usr/bin/msposd
+elif [ -f /usr/bin/msposd.stock.shipped ]; then
+    cp /usr/bin/msposd.stock.shipped /usr/bin/msposd; chmod +x /usr/bin/msposd
+fi
 
 # 1. msposd: restore from .orig if we have it, else strip our additions in place.
 if [ -f /etc/init.d/S99msposd.orig ]; then

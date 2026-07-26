@@ -142,7 +142,9 @@ Switches the OSD wiring between **ground** and **stock**:
   video. The VTX sends **clean** video; the ground station renders the OSD, voice
   alerts, and a genuinely raw recording.
 - **stock** — restores the stock msposd binary + init and the fonts (VTX burns
-  the OSD into the video again).
+  the OSD into the video again). It prefers the on-board backup made at ground
+  time (the exact original), and falls back to the shipped
+  **`vtx-msposd/msposd_stock`** (the stock msposd2) if that backup is missing.
 
 Everything ground mode changes — the patched msposd binary (`/usr/bin/msposd`),
 the init (`/etc/init.d/S99msposd`), `EXTERNAL_OSD` (`/etc/aalink.conf`) and the

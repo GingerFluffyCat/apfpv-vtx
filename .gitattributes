@@ -8,3 +8,4 @@ S40network text eol=lf
 # Prebuilt ARM binary: never touch.
 vtx-aalink-udp/aalink_udp binary
 vtx-msposd/msposd_patched binary
+vtx-msposd/msposd_stock binary
