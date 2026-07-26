@@ -1,0 +1,43 @@
+#!/bin/sh
+
+case "$1" in
+	start)
+		echo "Starting network..."
+		ifup lo
+		ifup eth0
+		ifup wlan0
+
+		# Restore the 802.11 retry-limit tuning (set via the AalinkFPV WebUI's Retry Limits
+		# section / aalinkFPV-conf.cgi module=retry_short|retry_long). `iw phy set retry` is
+		# a live-only kernel setting -- it does NOT persist across reboot on its own, so it
+		# must be re-applied here every boot. Backgrounded + retried because hostapd may still
+		# be bringing wlan0 up into AP mode for a moment after `ifup wlan0` returns.
+		(
+			CONF=/etc/aalink.conf
+			for _ in 1 2 3 4 5 6 7 8 9 10; do
+				PHY=$(iw dev wlan0 info 2>/dev/null | awk '/wiphy/{print "phy"$2}')
+				if [ -n "$PHY" ]; then
+					SHORT=$(grep -E '^RETRY_SHORT=' "$CONF" 2>/dev/null | cut -d= -f2)
+					LONG=$(grep -E '^RETRY_LONG=' "$CONF" 2>/dev/null | cut -d= -f2)
+					[ -z "$SHORT" ] && SHORT=7
+					[ -z "$LONG" ] && LONG=4
+					iw phy "$PHY" set retry short "$SHORT" long "$LONG" 2>/dev/null
+					break
+				fi
+				sleep 1
+			done
+		) &
+		;;
+
+	stop)
+		echo "Stopping network..."
+		ifdown lo
+		ifdown -f eth0
+		ifdown -f wlan0
+		;;
+
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac
