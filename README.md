@@ -161,6 +161,13 @@ built-in requirement, not a manual step.
 `GS_IP` (default `192.168.0.10`) is the ground station — the host MSP is sent to;
 override with `GS_IP=...`.
 
+**What `stock` restores.** Running `stock` reverts exactly what `ground` changed
+and nothing more: the stock msposd **binary**, its init **options**
+(`S99msposd.orig`, verbatim), and the aalink OSD setting (`EXTERNAL_OSD=0`). It
+deliberately does **not** touch your link tuning (`THROUGHPUT_PCT`, `MAX_MCS_*`,
+`MCS_SOURCE`, channel, bandwidth) — those are separate web-UI choices, so a
+`ground`↔`stock` toggle never changes link behaviour behind your back.
+
 ## 3. aalink over UDP — `vtx-aalink-udp/`
 
 aalink writes its live stats only to `/tmp/aalink_ext.msg`. On the dongle path
