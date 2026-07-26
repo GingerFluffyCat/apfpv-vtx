@@ -133,12 +133,22 @@ right dashboard in any order.
 
 Switches the OSD wiring between **ground** and **stock**:
 
-- **ground** — msposd forwards MSP over UDP (`-d -o <gs>:14550`; `-d` is required
-  so the FC is polled and the arm bit exists), `EXTERNAL_OSD=1` so aalink exports
-  its stats, and the glyph/TTF fonts are moved aside so nothing is burned into
-  the video. The VTX sends **clean** video; the ground station renders the OSD,
-  voice alerts, and a genuinely raw recording.
-- **stock** — original OpenIPC behaviour (VTX burns the OSD into the video).
+- **ground** — installs the forward-capable **`vtx-msposd/msposd_patched`** binary
+  (the stock APFPV image ships **msposd2**, which *silently ignores* `-o`, so
+  without this ground mode looks configured but forwards nothing), points msposd
+  at the ground station over UDP (`-d -o <gs>:14550`; `-d` is required so the FC
+  is polled and the arm bit exists), sets **`EXTERNAL_OSD=1`** so aalink exports
+  its stats, and moves the glyph/TTF fonts aside so nothing is burned into the
+  video. The VTX sends **clean** video; the ground station renders the OSD, voice
+  alerts, and a genuinely raw recording.
+- **stock** — restores the stock msposd binary + init and the fonts (VTX burns
+  the OSD into the video again).
+
+Everything ground mode changes — the patched msposd binary (`/usr/bin/msposd`),
+the init (`/etc/init.d/S99msposd`), `EXTERNAL_OSD` (`/etc/aalink.conf`) and the
+moved fonts — lives on the JFFS2 overlay, so it **persists across reboots**. The
+patched binary is uploaded automatically by `ground` (over SCP), so it's a
+built-in requirement, not a manual step.
 
 ```sh
 ./vtx-osd-mode.sh ground     # clean video + MSP forwarding to the ground station

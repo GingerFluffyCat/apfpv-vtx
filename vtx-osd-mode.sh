@@ -27,7 +27,13 @@ MODE="${1:-status}"
 VTX="${2:-${VTX:-192.168.0.1}}"
 GS_IP="${GS_IP:-192.168.0.10}"      # ground station (VRX) — where MSP/aalink are sent
 PLINK="${PLINK:-/c/Program Files/PuTTY/plink.exe}"
+PSCP="${PSCP:-/c/Program Files/PuTTY/pscp.exe}"
 PASS="${VTX_PASS:-12345}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# Forward-capable msposd. The stock APFPV image ships msposd2, which SILENTLY
+# IGNORES -o (no MSP forwarding at all), so ground mode installs this patched
+# build. Shipped in the repo; skip the swap if it's missing.
+MSPOSD_PATCHED="$HERE/vtx-msposd/msposd_patched"
 # Host key: every reflash regenerates the board's dropbear key, so discover it on
 # first contact (plink -batch prints the SHA256 for an unknown key) rather than
 # pinning one. Override with HOSTKEY=SHA256:... to pin explicitly.
@@ -40,14 +46,35 @@ hk() { [ -n "$HOSTKEY" ] && printf -- '-hostkey %s' "$HOSTKEY"; }
 sh_vtx() {   # run a script on the VTX; reads the script from stdin
   "$PLINK" -ssh -batch $(hk) -pw "$PASS" "root@$VTX" "$(cat)"
 }
+cp_vtx() { "$PSCP" -scp -batch $(hk) -pw "$PASS" "$1" "root@$VTX:$2"; }   # -scp: VTX has no sftp
 
 case "$MODE" in
 
 # -------------------------------------------------------------------- ground
 ground)
   echo "== switching VTX $VTX to GROUND-OSD mode =="
+  # Install the forward-capable msposd FIRST (stock msposd2 ignores -o, so without
+  # this ground mode looks configured but forwards nothing). Persisted: /usr/bin is
+  # on the JFFS2 overlay, so the swap survives reboots.
+  if [ -f "$MSPOSD_PATCHED" ]; then
+    echo "-- uploading patched msposd (forward-capable)"
+    cp_vtx "$MSPOSD_PATCHED" /usr/bin/msposd_patched || { echo "msposd upload failed" >&2; exit 1; }
+  else
+    echo "-- ERROR: $MSPOSD_PATCHED not found — MSP forwarding needs it (stock msposd2 ignores -o)" >&2
+    exit 1
+  fi
   sh_vtx <<EOF
 set -u
+# 0. msposd binary: swap in the patched build we just uploaded (back up the stock
+#    one once). msposd_patched lacks msposd2's --msp-hz/--render-hz/--msg-hz flags,
+#    so strip those from the init line or it won't start.
+if [ -f /usr/bin/msposd_patched ]; then
+    [ -f /usr/bin/msposd.stock ] || cp /usr/bin/msposd /usr/bin/msposd.stock
+    cp /usr/bin/msposd_patched /usr/bin/msposd
+    chmod +x /usr/bin/msposd
+    sed -i 's/ --msp-hz[= ]*[0-9]*//g; s/ --render-hz[= ]*[0-9]*//g; s/ --msg-hz[= ]*[0-9]*//g' /etc/init.d/S99msposd
+fi
+
 # 1. msposd: forward MSP to the ground station.
 #    -d is REQUIRED, not optional: without it msposd runs in "Simple UART
 #    Reading mode", never polls the FC, and the stream is 100% MSP_DISPLAYPORT
@@ -92,6 +119,9 @@ stock)
   echo "== switching VTX $VTX to STOCK (VTX-rendered OSD) mode =="
   sh_vtx <<'EOF'
 set -u
+# 0. msposd binary: restore the stock build if ground mode swapped it in.
+[ -f /usr/bin/msposd.stock ] && { cp /usr/bin/msposd.stock /usr/bin/msposd; chmod +x /usr/bin/msposd; }
+
 # 1. msposd: restore from .orig if we have it, else strip our additions in place.
 if [ -f /etc/init.d/S99msposd.orig ]; then
     cp /etc/init.d/S99msposd.orig /etc/init.d/S99msposd
