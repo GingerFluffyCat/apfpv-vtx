@@ -4,17 +4,31 @@ VTX-side scripts for the **APFPV** ground-station setup — the air-unit half of
 [PixelPilot](https://github.com/GingerFluffyCat/PixelPilot) (Android) and the
 [PC ground station](https://github.com/GingerFluffyCat/apfpv-pc-groundstation).
 
-Three **independent** tools — run only the ones you want:
+Four **independent** tools — run only the ones you want:
 
 | Tool | What it does | Run it if… |
 |------|--------------|-----------|
-| `vtx-apply-wlan-webui.sh` | Wi-Fi AP fix (working 40/80 MHz) + extended web UI | **EU users** who want 5.2 GHz UNII-1, and/or anyone who wants the web UI |
+| `vtx-apply-wlan-channel.sh` | Wi-Fi **band/channel** fix (core `adapter`) + the channel UI | **EU users** who want 5.2 GHz UNII-1 (20 MHz ch36 / 40 MHz ch36–40) |
+| `vtx-apply-webui-extras.sh` | Extra **web UI** tuning (LQ consideration, retry sliders, MCS caps, throughput, video, CPU-OC, serial…) | you want the tuning dashboard *(region-agnostic)* |
 | `vtx-osd-mode.sh` | Switch OSD to **ground mode** (clean video + MSP forwarding) | you want ground-drawn OSD, raw recording, voice alerts *(region-agnostic)* |
 | `vtx-aalink-udp/` | Push aalink stats to the ground station over UDP | you want the aalink status line on the ground *(region-agnostic)* |
 
 They are **not** a required sequence and they do **not** force a channel or
-bandwidth on you. Want only the web UI? Run just the first. Only ground mode?
-Run just the second. Each is re-appliable after a reflash.
+bandwidth on you. Each is re-appliable after a reflash.
+
+### The two web-UI scripts compose
+
+The dashboard page ships identically in both `apply` scripts and **feature-detects
+which backend it finds**, so they compose in any order:
+
+| You run | You get |
+|---------|---------|
+| `vtx-apply-wlan-channel.sh` only | channel-only dashboard (bands/channel) |
+| `vtx-apply-webui-extras.sh` only | extras-only dashboard (tuning controls) |
+| **both** | the **full** dashboard |
+
+So an EU user who wants both runs both; a non-EU user who only wants the tuning
+UI runs just the extras script and skips the (EU) band/channel fix entirely.
 
 > **The Wi-Fi fix is an EU-channel enablement — skip it if you don't need it.**
 > It makes the AP come up correctly on the **5.2 GHz UNII-1** band — **20 MHz on
@@ -39,7 +53,8 @@ scripts), and `vtx-osd-mode.sh` also accepts it positionally. Default is
 `192.168.178.50`.
 
 ```sh
-VTX=192.168.1.20 ./vtx-apply-wlan-webui.sh apply
+VTX=192.168.1.20 ./vtx-apply-wlan-channel.sh apply
+VTX=192.168.1.20 ./vtx-apply-webui-extras.sh apply
 VTX=192.168.1.20 ./vtx-osd-mode.sh ground
 ./vtx-osd-mode.sh ground 192.168.1.20            # positional form
 ```
@@ -68,30 +83,52 @@ ssh root@192.168.1.20 'sh /tmp/vtx-osd-mode.sh ground'   # 'ground' acts on this
 
 ---
 
-## 1. Wi-Fi AP fix + web UI — `vtx-apply-wlan-webui.sh`
+## 1a. Wi-Fi band/channel fix + channel UI — `vtx-apply-wlan-channel.sh`
 
-Re-applies **only** the wlan fix and the `aalinkFPV` web UI (does **not** touch
-OSD/video, so streaming keeps working):
+The **EU** enablement (does **not** touch OSD/video). Pushes:
 
-- `vtx-wlan-webui/adapter` — the real fix: per-channel VHT80 center-frequency
+- `vtx-wlan-webui/adapter` — the core fix: per-channel VHT80 center-frequency
   index (without it hostapd rejects 80 MHz — "Wrong coupling between HT and
   VHT"), correct HT40± secondary side (without it hostapd silently falls back to
   20 MHz), and `[MAX-AMSDU-7935]` (the A-MSDU capability the dongle
   de-aggregates).
-- `cgi-bin/aalinkFPV*.cgi` + `p/header.cgi` — channel/bandwidth, full
-  `aalink.conf` editor (MCS source + retry sliders), video, CPU-OC, serial,
-  troubleshooting, and the menu link.
-- `S40network`, `rc.local` — apply retry limits at boot and pin the CPU governor.
+- `aalinkFPV-channel.cgi`, `aalinkFPV-channel-troubleshoot.cgi`,
+  `aalinkFPV-wlan.cgi` — the channel/bandwidth + SSID/pass backends, plus the
+  shared dashboard (`aalinkFPV.cgi`) and the menu link (`p/header.cgi`).
 
 ```sh
-./vtx-apply-wlan-webui.sh trust    # accept the (post-reflash) host key once
-./vtx-apply-wlan-webui.sh apply    # push files, set exec bits, restart networking
-./vtx-apply-wlan-webui.sh status   # verify what is live
+./vtx-apply-wlan-channel.sh trust    # accept the (post-reflash) host key once
+./vtx-apply-wlan-channel.sh apply    # push files + restart networking
+./vtx-apply-wlan-channel.sh status
 ```
 
 Then set channel/bandwidth from **http://<vtx>/cgi-bin/aalinkFPV.cgi** — the web
 UI writes `wlanbw` via `fw_setenv`, so a manual 20/40/80 MHz choice is preserved
 across reboots.
+
+## 1b. Extra web UI tuning — `vtx-apply-webui-extras.sh`
+
+The rest of the dashboard, **no Wi-Fi band/channel change** (region-agnostic).
+Pushes:
+
+- `aalinkFPV-conf.cgi` — **LQ Consideration** (MCS source), the **two retry-limit
+  sliders**, MCS caps, link-resilience / throughput, focus mode.
+- `aalinkFPV-video.cgi`, `aalinkFPV-cpu-oc.cgi`, `aalinkFPV-serial.cgi`,
+  `aalinkFPV-cli-maj.cgi` — video mode, CPU overclock + temp throttle, serial,
+  flip / Overshoot Fix / HQ i-frames. Plus the shared dashboard + menu link.
+- `S40network`, `rc.local` — apply the retry limits at boot and pin the CPU
+  governor.
+
+```sh
+./vtx-apply-webui-extras.sh trust
+./vtx-apply-webui-extras.sh apply
+./vtx-apply-webui-extras.sh status
+```
+
+Both `apply` scripts ship the **same** `aalinkFPV.cgi`; it shows the channel
+group only when `aalinkFPV-channel.cgi` is present and the tuning group only when
+`aalinkFPV-conf.cgi` is present — so 1a alone, 1b alone, or both compose into the
+right dashboard in any order.
 
 ## 2. OSD ground mode — `vtx-osd-mode.sh`
 

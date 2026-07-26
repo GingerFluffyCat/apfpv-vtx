@@ -24,6 +24,7 @@ fi
 <div class="container mt-4">
   <h3>AalinkFPV Control Panel</h3>
 
+  <div data-feature="chan">
 	<!-- WLAN Settings -->
 	<div class="mb-4">
 	  <h5 class="mb-2">Customize Access Point</h5>
@@ -71,7 +72,9 @@ fi
 	  <button type="button" id="restoreChannel" class="btn btn-secondary me-2">Restore & Restart</button>
 	  <span id="channelStatus" class="text-success small"></span>
 	</div>
-	
+  </div><!-- /chan -->
+
+  <div data-feature="conf">
 	<!-- VTX Power Output -->
 	<div class="row mb-4">
 	  <div class="col-md-6">
@@ -310,6 +313,7 @@ fi
 		<span id="cpuOcValue" class="text-nowrap">--</span>
 	  </div>
 	</div>
+  </div><!-- /conf -->
 
 
   <!-- System -->
@@ -987,6 +991,26 @@ loadMaxMcs('max_mcs_80', 'maxMcs80', 'maxMcs80Value');
 loadRetryShort();
 loadRetryLong();
 loadCpuOc();
+
+// ---- Feature detection: show a section group only if its backend cgi is installed. ----
+// Lets the two apply scripts compose. The wlan/channel script installs aalinkFPV-channel.cgi
+// (reveals the data-feature="chan" group); the webui-extras script installs aalinkFPV-conf.cgi
+// (reveals the data-feature="conf" group). Install either -> only its group shows; install both
+// -> full dashboard. Order-independent: both scripts ship this identical page, and what's visible
+// depends only on which backend cgi files are present. Sections stay in the DOM (hidden, not
+// removed) so all the JS wiring above keeps working.
+(async function () {
+  async function haveCgi(name) {
+    try { const r = await fetch('/cgi-bin/' + name + '?action=ping', { cache: 'no-store' }); return r.status !== 404; }
+    catch (e) { return false; }
+  }
+  const results = await Promise.all([
+    haveCgi('aalinkFPV-channel.cgi'),
+    haveCgi('aalinkFPV-conf.cgi')
+  ]);
+  if (!results[0]) document.querySelectorAll('[data-feature="chan"]').forEach(function (el) { el.style.display = 'none'; });
+  if (!results[1]) document.querySelectorAll('[data-feature="conf"]').forEach(function (el) { el.style.display = 'none'; });
+})();
 
 </script>
 
