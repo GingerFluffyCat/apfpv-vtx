@@ -65,6 +65,10 @@ ground)
   fi
   sh_vtx <<EOF
 set -u
+# Back up the ORIGINAL msposd init once (before we touch it), so 'stock' can
+# restore the exact original options (incl. any --msp-hz flags we strip below).
+[ -f /etc/init.d/S99msposd.orig ] || cp /etc/init.d/S99msposd /etc/init.d/S99msposd.orig
+
 # 0. msposd binary: swap in the patched build we just uploaded (back up the stock
 #    one once). msposd_patched lacks msposd2's --msp-hz/--render-hz/--msg-hz flags,
 #    so strip those from the init line or it won't start.
