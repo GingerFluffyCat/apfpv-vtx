@@ -1,0 +1,3 @@
+# firmware binaries live in the GitHub Release, not the tree
+*.tgz
+*.bin

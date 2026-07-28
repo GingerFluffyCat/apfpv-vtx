@@ -43,6 +43,11 @@ These assume a VTX already flashed with **sickgreg's APFPV 10.2** image (the
 8812eu + hostapd "Access-Point FPV" build). Flash that first and confirm `wlan0`
 comes up and video streams, then apply whichever scripts you need on top.
 
+A **ready-to-use, flashable greg 10.2 image** for this exact board (ssc338q /
+imx415) is published on the [Releases page](https://github.com/GingerFluffyCat/apfpv-vtx/releases),
+with a clean base and an optional fully-configured overlay — see
+[`image/`](image/) for what's in it and how to flash / restore.
+
 ## Setting the VTX address & running the scripts
 
 Default addresses (APFPV AP mode): the **VTX is `192.168.0.1`** and the **ground
