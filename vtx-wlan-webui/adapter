@@ -1,5 +1,19 @@
 #!/bin/sh
 
+GS_IP=192.168.0.10
+# The ground is a userspace libusb station and cannot reliably answer the kernel unicast
+# ARP probe (its uplink shares one USB bulk-OUT with the high-rate video IN pipeline). The
+# neighbour entry then cycles REACHABLE->DELAY->PROBE->INCOMPLETE, and while INCOMPLETE the
+# kernel cannot transmit to that address at all (wlan0 tx_bytes = 0 for 1-5s while the
+# encoder keeps running) -- that was the periodic video cut. Pin it from hostapd own hook.
+pin_gs_arp() {
+    [ -n "$1" ] || return 0
+    arp -s "$GS_IP" "$1" 2>/dev/null || { ip neigh del "$GS_IP" dev wlan0 2>/dev/null; ip neigh add "$GS_IP" lladdr "$1" dev wlan0 nud permanent 2>/dev/null; }
+}
+unpin_gs_arp() {
+    arp -d "$GS_IP" 2>/dev/null
+    ip neigh del "$GS_IP" dev wlan0 2>/dev/null
+}
 for card in $(lsusb | awk '{print $6}' | uniq); do
     case "$card" in
         # 8812AU family
@@ -228,9 +242,9 @@ beacon_int=100
 dtim_period=2
 max_num_sta=1
 # single-station handoff tuning: free stale clients quickly
-ap_max_inactivity=20
-disassoc_low_ack=1
-skip_inactivity_poll=0
+ap_max_inactivity=3600
+disassoc_low_ack=0
+skip_inactivity_poll=1
 EOF
 
     # 11ac VHT80, but only when $chan maps to a valid 80 MHz center.
@@ -276,6 +290,15 @@ case "$1" in
         set_config
 
         hostapd /tmp/hostapd.conf -B
+        # Seed a valid TX-power target before aalink can poison it.
+        # With no station associated aalink evaluates its PWR_* table at used_rssi=0,
+        # which indexes out of range and yields txpwr_set_mbm = -2147483648 (INT32_MIN).
+        # The driver clamps that to its floor (utgt -18 => 12 dBm), and a 12 dBm beacon
+        # is too weak for the station to hear -> it never associates -> used_rssi stays 0.
+        # That deadlock does NOT self-recover: the poisoned target persists in the driver
+        # even after aalink is stopped, so only an explicit write breaks it. Measured
+        # 12 dBm vs 29 dBm here -- a 33 dB deficit. aalink takes over once a STA links.
+        sleep 2; iw dev wlan0 set txpower fixed 2900 >/dev/null 2>&1
         i=0
         while [ $i -lt 20 ]; do
             info="$(iw dev wlan0 info 2>/dev/null)"
@@ -332,6 +355,7 @@ case "$1" in
             EVENT="$2"
             case "$EVENT" in
                 AP-STA-CONNECTED*|AP-STA-DISCONNECTED*)
+                    case "$EVENT" in AP-STA-CONNECTED*) pin_gs_arp "$3" ;; *) unpin_gs_arp ;; esac
                     reset_single_ip_dhcp "$1"
                     route_manager
                     ;;
