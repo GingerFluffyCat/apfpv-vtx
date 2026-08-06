@@ -219,6 +219,7 @@ set_config() {
     bw=$(fw_printenv -n wlanbw 2>/dev/null || echo 80)
     [ "$bw" = "20" ] && ht40=""
 
+if [ "$bw" = "80" ] && [ "$center" != "0" ]; then vht_chw=1; vht_seg0=$center; vht_gi="[SHORT-GI-80]"; elif [ "$bw" = "40" ]; then vht_chw=0; case "$ht40" in "[HT40+]") vht_seg0=$((chan+2));; "[HT40-]") vht_seg0=$((chan-2));; *) vht_seg0=$chan;; esac; vht_gi=""; else vht_chw=0; vht_seg0=$chan; vht_gi=""; fi
 cat <<EOF > /tmp/hostapd.conf
 ctrl_interface=/var/run/hostapd
 interface=wlan0
@@ -248,11 +249,11 @@ skip_inactivity_poll=1
 EOF
 
     # 11ac VHT80, but only when $chan maps to a valid 80 MHz center.
-    if [ "$ac_capable" = "1" ] && [ "$center" != "0" ] && [ "$bw" = "80" ]; then
+    if [ "$ac_capable" = "1" ]; then
         cat <<EOF >> /tmp/hostapd.conf
-vht_capab=[SHORT-GI-80][RXLDPC]
-vht_oper_chwidth=1
-vht_oper_centr_freq_seg0_idx=$center
+vht_capab=${vht_gi}[RXLDPC]
+vht_oper_chwidth=$vht_chw
+vht_oper_centr_freq_seg0_idx=$vht_seg0
 EOF
     fi
 }

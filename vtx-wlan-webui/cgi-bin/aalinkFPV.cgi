@@ -299,7 +299,7 @@ fi
       <label for="tempSlider">Temp Throttle Threshold (°C)</label>
 
       <div class="d-flex align-items-center">
-        <input type="range" id="tempSlider" class="form-range me-3" min="70" max="100" step="1">
+        <input type="range" id="tempSlider" class="form-range me-3" min="70" max="110" step="1">
         <span id="tempValue">--°C</span>
       </div>
     </div>
