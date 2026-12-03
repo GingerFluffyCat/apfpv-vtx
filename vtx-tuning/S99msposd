@@ -1,0 +1,91 @@
+#!/bin/sh
+# msposd (MSP OSD -> ground UDP 192.168.0.10:14550), supervised.
+#
+# air_man_ap's set_video_mode (the app's "Camera mode") does `kill -HUP $(pidof msposd)` so msposd
+# picks up the new resolution, but msposd has no SIGHUP handler: it just EXITS, and the OSD is gone
+# until a reboot. Here msposd runs under a loop that restarts it whenever it exits, rebuilding its
+# arguments each time - so a HUP now does what air_man intended (restart at the new video size).
+# The loop stops only via `stop` (stop file), which air_man's own "stop && start" path also uses.
+
+. /etc/init.d/libmedia.sh
+
+DAEMON="msposd"
+MSPOSD_TELEM_OUT="192.168.0.10:14550"
+LOOP_PIDFILE="/var/run/msposd_loop.pid"
+STOPFILE="/var/run/msposd.stop"
+MAJESTIC_API="http://localhost/api/v1/config.json"
+
+build_args() {
+    msposd_tty="$(fw_printenv -n msposd_tty 2>/dev/null || echo /dev/ttyS2)"
+    size="$(curl -s "$MAJESTIC_API" | jsonfilter -qe "@.video0.size" 2>/dev/null)"
+    [ -n "$size" ] || size="1920x1080"
+    if [ "$msposd_tty" = "standalone" ]; then
+        vert="$(echo "$size" | cut -d'x' -f2)"
+        [ -n "$vert" ] || vert=1080
+        [ "$vert" -lt 720 ] && size="1280x720"
+        echo "-b 115200 -x 99 -r 1010 -m /dev/ttyS2 -z $size"
+    else
+        echo "-b 115200 -r 1010 -m $msposd_tty -z $size -d -o $MSPOSD_TELEM_OUT"
+    fi
+}
+
+start() {
+    echo "Starting $DAEMON (supervised)..."
+    if [ -f "$LOOP_PIDFILE" ] && kill -0 "$(cat "$LOOP_PIDFILE")" 2>/dev/null; then
+        echo "$DAEMON already running"
+        return 0
+    fi
+    rm -f "$STOPFILE"
+    wait_for_http_ready "$MAJESTIC_API" 20 || echo "majestic API not ready yet; starting $DAEMON anyway"
+    devmem 0x1F207890 16 0x8 >/dev/null 2>&1 || true
+    sleep 1
+    (
+        while [ ! -f "$STOPFILE" ]; do
+            # majestic may be mid-reload after a camera-mode change: give its API a moment so
+            # build_args reads the NEW video size.
+            wait_for_http_ready "$MAJESTIC_API" 10 >/dev/null 2>&1
+            args="$(build_args)"
+            logger -t msposd "starting: $args"
+            $DAEMON $args > /dev/null 2>&1
+            [ -f "$STOPFILE" ] && break
+            logger -t msposd "msposd exited (rc=$?), restarting"
+            sleep 1
+        done
+    ) &
+    echo $! > "$LOOP_PIDFILE"
+    echo "$DAEMON started"
+}
+
+stop() {
+    echo "Stopping $DAEMON..."
+    touch "$STOPFILE"
+    [ -f "$LOOP_PIDFILE" ] && kill "$(cat "$LOOP_PIDFILE")" 2>/dev/null
+    rm -f "$LOOP_PIDFILE"
+    killall -q "$DAEMON"
+    sleep 1
+    killall -q -9 "$DAEMON"
+    return 0
+}
+
+status() {
+    if pidof "$DAEMON" >/dev/null; then
+        echo "$DAEMON running pid=$(pidof "$DAEMON")"
+        return 0
+    fi
+    echo "$DAEMON stopped"
+    return 1
+}
+
+case "$1" in
+    start|stop|status)
+        "$1"
+        ;;
+    restart|reload)
+        stop
+        start
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

@@ -280,6 +280,29 @@ Note: majestic can silently fail to start right after a stop (single-instance
 state lingers); the script waits and retries. If you restart it by hand, check
 `pidof majestic` and start it again if empty.
 
+### Supervised air_man and msposd (`vtx-tuning/`)
+
+The PixelPilot app (v0.4.14+) changes channel/width and camera mode through
+greg's `air_man_ap` (TCP 12355). Two stock init scripts break that:
+
+| Script | Stock problem | Fix |
+|--------|---------------|-----|
+| `S992air_man` | air_man_ap is started once, unsupervised. A channel switch drops the client before air_man writes its reply, the write raises SIGPIPE, and air_man dies: every later channel/camera change fails until a reboot. | SIGPIPE ignored (the write just returns EPIPE) + a loop that restarts it if it exits. |
+| `S99msposd` | air_man's `set_video_mode` sends msposd a SIGHUP, but msposd has no HUP handler and exits: the OSD disappears after every camera-mode change. | A loop that restarts msposd whenever it exits, re-reading the video size each time; `stop` ends the loop. |
+
+```sh
+scp vtx-tuning/S992air_man vtx-tuning/S99msposd root@192.168.0.1:/tmp/
+ssh root@192.168.0.1 'cp /etc/init.d/S992air_man /etc/init.d/S992air_man.orig;
+  cp /etc/init.d/S99msposd /etc/init.d/S99msposd.pre-supervise;
+  for f in S992air_man S99msposd; do tr -d "\r" < /tmp/$f > /etc/init.d/$f; chmod 755 /etc/init.d/$f; done;
+  killall -q air_man_ap msposd; /etc/init.d/S992air_man start; /etc/init.d/S99msposd start'
+```
+
+The web UI scripts in `vtx-wlan-webui/cgi-bin/` also gained the endpoints the
+app's "VTX settings" dialog uses: `aalinkFPV-conf.cgi?module=hyst` (aalink `H`,
+0-50) and `aalinkFPV-cli-maj.cgi?action=get_gop|set_gop` (`video0.gopSize`,
+1/2/3/5/10 s).
+
 ## Ports
 
 | Data | Direction | Port |

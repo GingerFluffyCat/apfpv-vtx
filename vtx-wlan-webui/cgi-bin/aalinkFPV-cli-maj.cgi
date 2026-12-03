@@ -129,6 +129,24 @@ case "$ACTION" in
     killall -HUP majestic 2>/dev/null
     echo "{\"result\":\"ok\",\"enabled\":$en,\"level\":\"$level\",\"qpDelta\":$qpd}"
     ;;
+
+  # Keyframe interval in seconds (video0.gopSize). With the ground requesting an IDR on every
+  # lost video packet / resume, a longer GOP mostly removes periodic IDR bitrate spikes.
+  get_gop)
+    cur=$(cli -g .video0.gopSize 2>/dev/null)
+    case "$cur" in ''|*[!0-9.]*) cur=null;; esac
+    echo "{\"gop\":$cur}"
+    ;;
+
+  set_gop)
+    case "$VALUE" in
+      1|2|3|5|10) ;;
+      *) echo '{"error":"invalid gop (1|2|3|5|10)"}'; exit 0;;
+    esac
+    cli -s .video0.gopSize "$VALUE" >/dev/null 2>&1
+    killall -HUP majestic 2>/dev/null
+    echo "{\"result\":\"ok\",\"gop\":$VALUE}"
+    ;;
   *)
     echo '{"error":"invalid action"}'
     ;;

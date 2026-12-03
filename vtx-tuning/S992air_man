@@ -1,0 +1,35 @@
+#!/bin/sh
+# air_man_ap (greg's AP channel / video mode control daemon, TCP 12355), supervised.
+#
+# Stock starts it once with `air_man_ap > /dev/null &`. When a client disappears before air_man
+# writes its reply - which a channel switch does by design (the CSA drops the ground's link) - the
+# write raised SIGPIPE, the process died, and every later channel / camera-mode request failed
+# until a reboot. Here SIGPIPE is ignored (the disposition survives exec, so the write just
+# returns EPIPE) and a loop restarts it if it ever exits anyway.
+PIDFILE=/var/run/air_man_loop.pid
+
+case "$1" in
+	start)
+		echo "Starting air_man (supervised)..."
+		sleep 2
+		( trap '' PIPE
+		  while true; do
+		      air_man_ap > /dev/null 2>&1
+		      logger -t air_man "air_man_ap exited (rc=$?), restarting"
+		      sleep 1
+		  done ) &
+		echo $! > "$PIDFILE"
+		;;
+	stop)
+		echo "Stopping air_man..."
+		[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null && rm -f "$PIDFILE"
+		killall -q air_man_ap
+		;;
+	restart)
+		"$0" stop; "$0" start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac

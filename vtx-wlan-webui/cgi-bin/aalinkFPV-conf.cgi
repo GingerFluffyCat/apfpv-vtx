@@ -226,6 +226,34 @@ case "$MODULE" in
     esac
     ;;
 
+  hyst)
+    # aalink MCS hysteresis H (percent "stickiness" before stepping MCS). Higher = fewer MCS
+    # changes, and every change costs a forced IDR in majestic (majestic#256). 20 halved the
+    # change count vs greg's 10 in our tests.
+    case "$ACTION" in
+      get)
+        CUR=$(grep -E '^H=' "$CONF" 2>/dev/null | cut -d= -f2)
+        [ -z "$CUR" ] && CUR=10
+        echo "{\"hyst\":$CUR}"
+        ;;
+      set)
+        if echo "$VALUE" | grep -Eq '^[0-9]+$' && [ "$VALUE" -ge 0 ] && [ "$VALUE" -le 50 ]; then
+          if grep -q '^H=' "$CONF" 2>/dev/null; then
+            sed -i "s/^H=.*/H=$VALUE/" "$CONF"
+          else
+            echo "H=$VALUE" >> "$CONF"
+          fi
+          kill -SIGHUP $(pidof aalink) 2>/dev/null
+          echo "{\"status\":\"ok\",\"hyst\":$VALUE}"
+        else
+          echo "{\"error\":\"Invalid value (0–50)\"}"
+        fi
+        ;;
+      *)
+        echo "{\"error\":\"Unknown action\"}"
+        ;;
+    esac
+    ;;
   txPower)
     case "$ACTION" in
       get)
