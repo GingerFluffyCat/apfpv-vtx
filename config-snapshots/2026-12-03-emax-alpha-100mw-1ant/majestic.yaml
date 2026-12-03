@@ -25,7 +25,6 @@ video0:
   size: 1472x816
   profile: main
   sliceUnits: 0
-  qpDelta: -12
 video1:
   enabled: false
   codec: h264
