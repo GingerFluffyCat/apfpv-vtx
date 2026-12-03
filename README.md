@@ -4,7 +4,7 @@ VTX-side scripts for the **APFPV** ground-station setup — the air-unit half of
 [PixelPilot](https://github.com/GingerFluffyCat/PixelPilot) (Android) and the
 [PC ground station](https://github.com/GingerFluffyCat/apfpv-pc-groundstation).
 
-Four **independent** tools — run only the ones you want:
+Six **independent** tools — run only the ones you want:
 
 | Tool | What it does | Run it if… |
 |------|--------------|-----------|
@@ -12,6 +12,8 @@ Four **independent** tools — run only the ones you want:
 | `vtx-apply-webui-extras.sh` | Extra **web UI** tuning (LQ consideration, retry sliders, MCS caps, throughput, video, CPU-OC, serial…) | you want the tuning dashboard |
 | `vtx-osd-mode.sh` | Switch OSD to **ground mode** (clean video + MSP forwarding) | you want ground-drawn OSD, raw recording, voice alerts |
 | `vtx-aalink-udp/` | Push aalink stats to the ground station over UDP | you want the aalink status line on the ground |
+| `vtx-single-antenna.sh` | Run an 8822CU/8812CU VTX on **one antenna port** (1T1R + SINGLE_ANT aalink) | one antenna connector is broken, or you fly a single antenna |
+| `vtx-tuning.sh` | Measured **power table**, **24 h DHCP lease**, **1472x816 @120 fps** | you want the bench-validated EMAX Alpha 100 mW tuning |
 
 They are **not** a required sequence and they do **not** force a channel or
 bandwidth on you. Each is re-appliable after a reflash.
@@ -193,6 +195,74 @@ cd vtx-aalink-udp
 arm-linux-gnueabihf-gcc -static -O2 -o aalink_udp aalink_udp.c
 arm-linux-gnueabihf-strip aalink_udp
 ```
+
+## 4. Single-antenna mode — `vtx-single-antenna.sh`
+
+For an **RTL8812CU/8822CU** VTX (the `88x2cu` driver, e.g. the EMAX Wyvern Link
+Alpha) with **one working antenna port** — a broken U.FL connector, or a single
+antenna by choice. The chip is 2T2R; leaving it in 2T2R with one port empty
+transmits into nothing (and risks that port's PA). `apply` makes three changes
+and reboots (the driver option only takes effect on a driver reload):
+
+1. **Driver 1T1R on the good path** — `rtw_trx_path_bmp=0x22` (path B, the value
+   Realtek's own driver uses for a one-antenna 8822C) or `0x11` (path A, untested)
+   on the `88x2cu` insmod line of `/usr/bin/adapter`.
+2. **No `[TX-STBC]`** on the 88x2cu `ht_capab` — it needs two TX paths; with it,
+   hostapd refuses to start (`Driver does not support configured HT capability
+   [TX-STBC]`) and there is no AP at all.
+3. **SINGLE_ANT aalink** (`vtx-aalink/aalink`, source `vtx-aalink/aalink.c`) with
+   `SINGLE_ANT=1` in `/etc/aalink.conf`. The 2SS aalink pins HT **MCS8-15**
+   (two-stream) rates in `rate_ctl`; a 1T radio cannot send them, so ~8 s after a
+   station joins all TX stalls and the AP goes silent. With `SINGLE_ANT=1` aalink
+   uses MCS0-7, takes the live chain's RSSI instead of averaging in the dead one
+   (which halved the uplink LQ), and stops reporting `antenna_mismatch` (no false
+   "Check VTX antennas!" on the ground OSD). `SINGLE_ANT` defaults to 0, so the
+   binary behaves exactly like the 2SS build on a two-antenna VTX.
+
+```sh
+./vtx-single-antenna.sh apply B   # or A; default B. Reboots.
+./vtx-single-antenna.sh status    # driver path, SINGLE_ANT, per-chain RSSI
+./vtx-single-antenna.sh revert    # ONLY with antennas on both ports. Reboots.
+```
+
+`vtx-aalink/aalink` is prebuilt (armv7 hard-float, dynamically linked like the
+stock one). To rebuild:
+
+```sh
+arm-linux-gnueabihf-gcc -O2 -march=armv7-a -mfpu=neon -mfloat-abi=hard \
+  -o aalink vtx-aalink/aalink.c -lpthread -lm
+```
+
+**Which port is live?** With the VTX in 2T2R, connect a station and watch
+`/proc/net/rtl88x2cu/wlan0/rssi_a` / `rssi_b` while gripping each antenna — the
+chain that drops sharply is the live one. Also check the U.FL is fully seated:
+on the bench a loose plug cost ~16-25 dB.
+
+**Antenna.** One antenna on one port is only better than two when the two are
+poor or loose. Measured here: two loose stock linear antennas -32 dBm vs one
+firmly seated Foxeer Lollipop (LHCP) -16 dBm. Match the handedness of the VRX
+antennas (the EMAX VRX kit is LHCP); opposite handedness costs ~20 dB.
+
+## 5. Measured tuning — `vtx-tuning.sh`
+
+Bench-validated on an EMAX Wyvern Link Alpha **100 mW** (SSC338Q + IMX415 +
+RTL8812CU), single-antenna, as the most stable link so far:
+
+| Change | Why |
+|--------|-----|
+| `/etc/udhcpd.conf` `opt lease 20` -> `86400` | 20 s lease = renewal every 10 s; one lost renewal and Android drops the Wi-Fi network. The pool is one address that `adapter` pins anyway. |
+| `PWR_CU` = `29,29,29,29,29,29,27,24,21` dBm (MCS -4..4) + stock MCS5-7 | The 100 mW PA clips at power index 127: MCS4 @ 29 dBm = **100 % loss** (beacons still arrive, so clients look connected with no video), @ 26 marginal, @ 23 clean; MCS3 @ 29 = 60 % loss, @ 26 clean; MCS0-2 clean @ 29. Table sits ~2 dB under each limit. **29 dBm exceeds the EU 5 GHz limit (200 mW EIRP)** — your call. |
+| video `1472x816 @ 120` + `isp.exposure: 8` | The IMX415's native 120 fps mode, no scaling, encoder ~84 %. 1080p90 runs the encoder at ~110 % with frame drops; an 11 ms exposure caps 120 fps at ~90 (a 120 fps frame lasts 8.33 ms). 1080p120 isn't possible (falls back to 1472x816). |
+
+```sh
+./vtx-tuning.sh apply    # backs up once (*.pre-tuning), restarts aalink + majestic
+./vtx-tuning.sh status
+./vtx-tuning.sh revert
+```
+
+Note: majestic can silently fail to start right after a stop (single-instance
+state lingers); the script waits and retries. If you restart it by hand, check
+`pidof majestic` and start it again if empty.
 
 ## Ports
 

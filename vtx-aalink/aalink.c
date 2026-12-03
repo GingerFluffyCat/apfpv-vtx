@@ -160,6 +160,11 @@ int osd_cuts = 0;
 static int osd_q = -1;
 static int osd_colour_mod = 3;
 static int avg_ant = 1;
+// SINGLE_ANT=1: the driver runs 1T1R (rtw_trx_path_bmp=0x22, one antenna connector is broken).
+// Two-stream rates (HT MCS8-15) cannot be transmitted from one path; writing one to rate_ctl
+// stalls all TX and the AP goes silent. So: 1SS rate ladder, take the stronger chain instead of
+// averaging in the dead one, and no "check antennas" warning for the known-dead chain.
+static int single_ant = 0;
 static int high_temp = 95;
 static int simple_roiQp = 0;
 static int use_snr_mode = 0;
@@ -1060,6 +1065,7 @@ static void load_config(void) {
         else if (!strcmp(key, "UPWARD_CONFIDENCE") || !strcmp(key, "UPWARD_CONFIDENCE_LOOPS")) upward_confidence_loops = atoi(val);
 		else if (!strcmp(key, "REFRESH_CNT")) refresh_cnt = atoi(val);
         else if (!strcmp(key, "MAX_MCS")) max_mcs = atoi(val);
+        else if (!strcmp(key, "SINGLE_ANT")) { single_ant = atoi(val) ? 1 : 0; if (single_ant) avg_ant = 0; }
         else if (!strcmp(key, "STATUS_CNT")) status_cnt = atoi(val);
         else if (!strcmp(key, "UDP_TIMEOUT_LOOPS")) udp_timeout_loops = atoi(val);
         else if (!strcmp(key, "OSD_PARAMS")) strncpy(osd_params, val, sizeof(osd_params)-1);
@@ -1665,8 +1671,10 @@ static int rssi_last(void) {
 static int set_mcs_width(int m, int width_mhz) {
     char hex[16];
     unsigned code;
-    if (width_mhz == 80)  code = 0x02C + m;          // VHT 2SS (unchanged)
+    // NB: 0x2C is DESC_RATEVHTSS1MCS0 (VHT *1SS*); VHT 2SS starts at 0x36 (hal_com.h).
+    if (width_mhz == 80)  code = 0x02C + m;          // VHT 1SS (unchanged)
     else if (m < 0)       code = 0x00C + m;          // degraded fallback, 1SS as before
+    else if (single_ant)  code = 0x00C + (m > 7 ? 7 : m);       // HT 1SS = MCS0..7 (1T1R)
     else                  code = 0x00C + 8 + (m > 7 ? 7 : m);   // HT 2SS = MCS8..15
     snprintf(hex, sizeof(hex), "0x%X\n", code);
     int fd = open(rate_path, O_WRONLY | O_CLOEXEC);
@@ -1833,7 +1841,7 @@ void write_external_osd(int used_rssi, int hw_mcs, int rssi_local, int rssi_udp,
             rssi_local, rssi_udp,
             osd_level, show_signal_bars, show_tx_power,
             osd_q, dynamic_shift, osd_cuts,
-            antenna_mismatch, reduced_power_mode,
+            (single_ant ? 0 : antenna_mismatch), reduced_power_mode,  // dead chain is known, not a fault
             latest_snr_norm,
             iface, driver_name,
             active_ip[0] ? active_ip : "", active_mac[0] ? active_mac : "",
@@ -1924,7 +1932,7 @@ void write_status(int int_rssi, int hw_mcs, int width, int from_udp,
         }
     }
 
-	if (antenna_mismatch && strcmp(driver_name, "rtl8733bu") != 0) {
+	if (antenna_mismatch && !single_ant && strcmp(driver_name, "rtl8733bu") != 0) {
 		fprintf(f, "\nWarning! Check VTX antennas! Persistent mismatch detected\n");
 	}
 
