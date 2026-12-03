@@ -172,7 +172,6 @@ reset_single_ip_dhcp() {
     trap 'rmdir "$lockdir" >/dev/null 2>&1' EXIT
 
     ip neigh del "$master" dev "$iface" >/dev/null 2>&1 || true
-    : > /var/run/udhcpd.leases
 
     if [ -f /var/run/udhcpd.pid ]; then
         kill "$(cat /var/run/udhcpd.pid)" >/dev/null 2>&1 || true
@@ -186,7 +185,41 @@ reset_single_ip_dhcp() {
         tries=$((tries + 1))
     done
 
+    # Empty the lease file only AFTER the old udhcpd has exited: with `remaining yes` it writes
+    # its leases back to this file on SIGTERM, so truncating first (as before) just had the new
+    # udhcpd reload the previous station's lease. With a 20 s lease that expired quickly and hid
+    # the bug; with 86400 s the next station got "no free IP addresses. OFFER abandoned" (the
+    # pool is the single address .10) and the dongle fell back to its static IP after 8 s.
+    : > /var/run/udhcpd.leases
+
     udhcpd -S /etc/udhcpd.conf >/dev/null 2>&1
+}
+
+# Which station joined last (cleared on disconnect). Lets AP-STA-CONNECTED skip the DHCP reset
+# when it is not needed. Resetting on EVERY connect killed udhcpd in the middle of the new
+# client's DHCP exchange: the client starts DHCP as soon as its keys are set, and hostapd's
+# CONNECTED event lands a moment later (logged: "sending OFFER" then "received SIGTERM" in the
+# same second). Windows survives by re-requesting its cached lease; the dongle station starts
+# from scratch, lost the exchange and fell back to its static IP after 8 s.
+LAST_STA=/var/run/adapter_last_sta
+
+dhcp_on_connect() {
+    sta=$(echo "$2" | tr 'A-F' 'a-f')
+    last=$(cat "$LAST_STA" 2>/dev/null)
+    # A DIFFERENT station still remembered = the previous one vanished without a disconnect
+    # event, so its lease may still hold the single pool address: reset. Same station, or
+    # nobody remembered (already reset on disconnect / fresh boot): leave udhcpd running.
+    if [ -n "$last" ] && [ "$last" != "$sta" ]; then
+        reset_single_ip_dhcp "$1"
+    fi
+    echo "$sta" > "$LAST_STA"
+}
+
+dhcp_on_disconnect() {
+    # Station gone: free the single pool address NOW, so the server is clean before the next
+    # station starts its DHCP exchange.
+    rm -f "$LAST_STA"
+    reset_single_ip_dhcp "$1"
 }
 
 set_config() {
@@ -243,7 +276,7 @@ beacon_int=100
 dtim_period=2
 max_num_sta=1
 # single-station handoff tuning: free stale clients quickly
-ap_max_inactivity=3600
+ap_max_inactivity=60
 disassoc_low_ack=0
 skip_inactivity_poll=1
 EOF
@@ -355,9 +388,14 @@ case "$1" in
         if [ -n "$2" ]; then
             EVENT="$2"
             case "$EVENT" in
-                AP-STA-CONNECTED*|AP-STA-DISCONNECTED*)
-                    case "$EVENT" in AP-STA-CONNECTED*) pin_gs_arp "$3" ;; *) unpin_gs_arp ;; esac
-                    reset_single_ip_dhcp "$1"
+                AP-STA-CONNECTED*)
+                    pin_gs_arp "$3"
+                    dhcp_on_connect "$1" "$3"
+                    route_manager
+                    ;;
+                AP-STA-DISCONNECTED*)
+                    unpin_gs_arp
+                    dhcp_on_disconnect "$1"
                     route_manager
                     ;;
                 AP-ENABLED|AP-DISABLED)

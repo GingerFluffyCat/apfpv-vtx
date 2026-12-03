@@ -98,6 +98,21 @@ Enables **20 MHz on ch36** and **40 MHz on ch36–40** (does **not** touch OSD/v
   VHT"), correct HT40± secondary side (without it hostapd silently falls back to
   20 MHz), and `[MAX-AMSDU-7935]` (the A-MSDU capability the dongle
   de-aggregates).
+  It also fixes the single-address DHCP handoff (pool = `192.168.0.10` only):
+  - the lease file is emptied **after** the old `udhcpd` exits. With
+    `remaining yes` udhcpd rewrites its leases on SIGTERM, so emptying it first
+    made the new server reload the previous station's lease. Hidden by greg's
+    20 s lease; with a long lease the next station got
+    `no free IP addresses. OFFER abandoned` (the dongle fell back to its static
+    IP after 8 s; phone-Wi-Fi mode got no IP at all). Measured on the phone:
+    8 s DHCP failure -> lease in 2.4 s.
+  - the DHCP server is reset on **disconnect**, and on connect only when a
+    *different* station is still remembered — no more killing udhcpd in the
+    middle of the new client's DISCOVER/OFFER.
+  - `ap_max_inactivity` 3600 -> 60 s. With `max_num_sta=1` a ground station
+    that vanished without a disassoc (app force-closed, dongle unplugged) held
+    the only slot for up to an hour; a live ground station sends LQ several
+    times a second, so 60 s never evicts it (`disassoc_low_ack` stays 0).
 - `aalinkFPV-channel.cgi`, `aalinkFPV-channel-troubleshoot.cgi`,
   `aalinkFPV-wlan.cgi` — the channel/bandwidth + SSID/pass backends, plus the
   shared dashboard (`aalinkFPV.cgi`) and the menu link (`p/header.cgi`).
