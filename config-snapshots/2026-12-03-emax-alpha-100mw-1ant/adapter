@@ -1,0 +1,374 @@
+#!/bin/sh
+
+GS_IP=192.168.0.10
+# The ground is a userspace libusb station and cannot reliably answer the kernel unicast
+# ARP probe (its uplink shares one USB bulk-OUT with the high-rate video IN pipeline). The
+# neighbour entry then cycles REACHABLE->DELAY->PROBE->INCOMPLETE, and while INCOMPLETE the
+# kernel cannot transmit to that address at all (wlan0 tx_bytes = 0 for 1-5s while the
+# encoder keeps running) -- that was the periodic video cut. Pin it from hostapd own hook.
+pin_gs_arp() {
+    [ -n "$1" ] || return 0
+    arp -s "$GS_IP" "$1" 2>/dev/null || { ip neigh del "$GS_IP" dev wlan0 2>/dev/null; ip neigh add "$GS_IP" lladdr "$1" dev wlan0 nud permanent 2>/dev/null; }
+}
+unpin_gs_arp() {
+    arp -d "$GS_IP" 2>/dev/null
+    ip neigh del "$GS_IP" dev wlan0 2>/dev/null
+}
+for card in $(lsusb | awk '{print $6}' | uniq); do
+    case "$card" in
+        # 8812AU family
+        "0bda:8812" | "0bda:881a" | "0b05:17d2" | "2357:0101" | "2604:0012")
+            driver=88XXau
+            ht_capab="[HT40+][HT40-][SHORT-GI-20][SHORT-GI-40][TX-STBC][RX-STBC1]"
+            ac_capable=1
+            ;;
+        # 8812EU
+        "0bda:a81a")
+            driver=8812eu
+            ht_capab="[HT40+][HT40-][SHORT-GI-20][SHORT-GI-40][TX-STBC][RX-STBC1][LDPC][MAX-AMSDU-7935]"
+            ac_capable=1
+            ;;
+        # 88x2CU
+        "0bda:c812" | "0bda:c82c")
+            driver=88x2cu
+            ht_capab="[HT40+][HT40-][SHORT-GI-20][SHORT-GI-40][RX-STBC1][LDPC][MAX-AMSDU-7935]"
+            ac_capable=1
+            ;;
+
+        # 8733BU (11n only)
+        "0bda:f72b" | "0bda:b733")
+            driver=8733bu
+            ht_capab="[HT40+][HT40-][SHORT-GI-20][SHORT-GI-40]"
+            ac_capable=0
+            ;;
+    esac
+done
+
+ssid=$(fw_printenv -n wlanssid 2>/dev/null || echo OpenIPC)
+pass=$(fw_printenv -n wlanpass 2>/dev/null || echo 12345678)
+chan=$(fw_printenv -n wlanchan 2>/dev/null || echo 157)
+wlanpwr=1250
+region=$(fw_printenv -n wlanregion 2>/dev/null || echo US)
+master=$(fw_printenv -n master_ip 2>/dev/null || echo 192.168.0.10)
+
+route_manager() {
+    MASTER_IP=$master
+
+    eth_carrier_up() {
+        [ -e /sys/class/net/eth0/carrier ] && [ "$(cat /sys/class/net/eth0/carrier)" = "1" ]
+    }
+
+    eth_default_gw() {
+        ip route show 2>/dev/null | awk '$1=="default" && $0 ~ / dev eth0 / {print $3; exit}'
+    }
+
+    wlan_up() {
+        [ -e /sys/class/net/wlan0/operstate ] && [ "$(cat /sys/class/net/wlan0/operstate)" = "up" ]
+    }
+
+    wlan_has_sta() {
+        iw dev wlan0 station dump 2>/dev/null | grep -q '^Station '
+    }
+
+    ping_gw() {
+        ping -c1 -W1 "$1" >/dev/null 2>&1
+    }
+
+    del_default_by_dev() {
+        dev="$1"
+        ip route show 2>/dev/null | awk '$1=="default"' | while read -r line; do
+            line_dev=$(echo "$line" | awk '{for(i=1;i<=NF;i++){if($i=="dev"){print $(i+1); exit}}}')
+            line_gw=$(echo "$line" | awk '{print $3}')
+            [ "$line_dev" = "$dev" ] || continue
+            if [ -n "$line_gw" ]; then
+                ip route del default via "$line_gw" dev "$line_dev" 2>/dev/null
+            else
+                ip route del default dev "$line_dev" 2>/dev/null
+            fi
+        done
+    }
+
+    set_default_wlan() {
+        ip route add default via "$MASTER_IP" dev wlan0 2>/dev/null || route add default gw "$MASTER_IP" dev wlan0
+    }
+
+    eth_ok=0
+    if eth_carrier_up; then
+        eth_gw=$(eth_default_gw)
+        [ -n "$eth_gw" ] && eth_ok=1
+    fi
+
+    wifi_ok=0
+    if wlan_up; then
+        if ping_gw "$MASTER_IP"; then
+            wifi_ok=1
+        elif wlan_has_sta; then
+            wifi_ok=1
+        fi
+    fi
+
+    if [ "$eth_ok" -eq 1 ]; then
+        del_default_by_dev wlan0
+        return 0
+    fi
+
+    if [ "$wifi_ok" -eq 1 ]; then
+        del_default_by_dev eth0
+        if ! ip route show 2>/dev/null | awk '$1=="default"' | grep -q ' dev wlan0 '; then
+            set_default_wlan
+        fi
+        return 0
+    fi
+
+    if ! eth_carrier_up; then
+        del_default_by_dev eth0
+    fi
+    del_default_by_dev wlan0
+}
+
+start_netmon() {
+    if [ -f /var/run/adapter_netmon.pid ]; then
+        pid=$(cat /var/run/adapter_netmon.pid 2>/dev/null)
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+        rm -f /var/run/adapter_netmon.pid
+    fi
+
+    (
+        last=""
+        while true; do
+            cur=$(cat /sys/class/net/eth0/carrier 2>/dev/null || echo 0)
+            if [ "$cur" != "$last" ]; then
+                if [ "$cur" = "1" ] && [ -f /var/run/udhcpc.eth0.pid ]; then
+                    pid=$(cat /var/run/udhcpc.eth0.pid 2>/dev/null)
+                    [ -n "$pid" ] && kill -USR1 "$pid" 2>/dev/null
+                    sleep 2
+                fi
+                route_manager
+                last="$cur"
+            fi
+            sleep 2
+        done
+    ) &
+    echo $! > /var/run/adapter_netmon.pid
+}
+
+stop_netmon() {
+    if [ -f /var/run/adapter_netmon.pid ]; then
+        pid=$(cat /var/run/adapter_netmon.pid 2>/dev/null)
+        [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null
+        rm -f /var/run/adapter_netmon.pid
+    fi
+}
+
+reset_single_ip_dhcp() {
+    iface="$1"
+    [ -n "$iface" ] || iface="wlan0"
+
+    # Single-station AP: force clean handoff for 192.168.0.10.
+    lockdir="/var/run/adapter_dhcp_sync.lock"
+    if ! mkdir "$lockdir" 2>/dev/null; then
+        return 0
+    fi
+    trap 'rmdir "$lockdir" >/dev/null 2>&1' EXIT
+
+    ip neigh del "$master" dev "$iface" >/dev/null 2>&1 || true
+    : > /var/run/udhcpd.leases
+
+    if [ -f /var/run/udhcpd.pid ]; then
+        kill "$(cat /var/run/udhcpd.pid)" >/dev/null 2>&1 || true
+    else
+        killall -q udhcpd >/dev/null 2>&1 || true
+    fi
+
+    tries=0
+    while pidof udhcpd >/dev/null 2>&1 && [ "$tries" -lt 20 ]; do
+        sleep 1
+        tries=$((tries + 1))
+    done
+
+    udhcpd -S /etc/udhcpd.conf >/dev/null 2>&1
+}
+
+set_config() {
+    # VHT80 center-frequency index for the 80 MHz block that contains $chan.
+    # Must match the primary channel or hostapd rejects it ("Wrong coupling
+    # between HT and VHT/HE channel setting"). center=0 -> no VHT80 (HT only).
+    case "$chan" in
+        36|40|44|48)      center=42  ;;
+        52|56|60|64)      center=58  ;;
+        100|104|108|112)  center=106 ;;
+        116|120|124|128)  center=122 ;;
+        132|136|140|144)  center=138 ;;
+        149|153|157|161)  center=155 ;;
+        *)                center=0   ;;
+    esac
+
+    # HT40 secondary side MUST match the channel's legal pair, or hostapd logs
+    # "HT40 channel pair (X,Y) not allowed" -> falls back to 20 MHz. Lower-of-pair
+    # (36/44/52/60/...) -> secondary ABOVE = [HT40+]; upper-of-pair (40/48/56/64/...)
+    # -> secondary BELOW = [HT40-]. Strip the card-default HT40 flags and set the right one.
+    case "$chan" in
+        36|44|52|60|100|108|116|124|132|140|149|157) ht40="[HT40+]" ;;
+        40|48|56|64|104|112|120|128|136|144|153|161) ht40="[HT40-]" ;;
+        *) ht40="" ;;
+    esac
+    ht_dir=$(echo "$ht_capab" | sed 's/\[HT40+\]//g; s/\[HT40-\]//g')
+    # Width from wlanbw (20/40/80, default 80). 20 MHz => no HT40 secondary; the
+    # VHT80 block below is emitted only for 80 MHz. This makes the WebUI/CGI
+    # channel-range picker (20 vs 40 vs 80) actually take effect.
+    bw=$(fw_printenv -n wlanbw 2>/dev/null || echo 80)
+    [ "$bw" = "20" ] && ht40=""
+
+if [ "$bw" = "80" ] && [ "$center" != "0" ]; then vht_chw=1; vht_seg0=$center; vht_gi="[SHORT-GI-80]"; elif [ "$bw" = "40" ]; then vht_chw=0; case "$ht40" in "[HT40+]") vht_seg0=$((chan+2));; "[HT40-]") vht_seg0=$((chan-2));; *) vht_seg0=$chan;; esac; vht_gi=""; else vht_chw=0; vht_seg0=$chan; vht_gi=""; fi
+cat <<EOF > /tmp/hostapd.conf
+ctrl_interface=/var/run/hostapd
+interface=wlan0
+ssid=$ssid
+wpa_passphrase=$pass
+hw_mode=a
+channel=$chan
+country_code=$region
+ieee80211d=1
+ieee80211n=1
+ieee80211ac=1
+require_ht=0
+require_vht=0
+ht_capab=$ht40$ht_dir
+wmm_enabled=1
+wpa=2
+rsn_pairwise=CCMP
+auth_algs=1
+ieee8021x=0
+beacon_int=100
+dtim_period=2
+max_num_sta=1
+# single-station handoff tuning: free stale clients quickly
+ap_max_inactivity=3600
+disassoc_low_ack=0
+skip_inactivity_poll=1
+EOF
+
+    # 11ac VHT80, but only when $chan maps to a valid 80 MHz center.
+    if [ "$ac_capable" = "1" ]; then
+        cat <<EOF >> /tmp/hostapd.conf
+vht_capab=${vht_gi}[RXLDPC]
+vht_oper_chwidth=$vht_chw
+vht_oper_centr_freq_seg0_idx=$vht_seg0
+EOF
+    fi
+}
+
+case "$1" in
+    setup)
+        sleep 2
+        if [ -z "$driver" ]; then
+            echo "Wireless module not detected!"
+            exit 1
+        fi
+
+        echo "Detected driver: $driver"
+        if [ "$driver" = "88x2cu" ]; then
+            modprobe cfg80211 >/dev/null 2>&1 || true
+            if [ -f /lib/modules/4.9.84/extra/88x2cu.ko ]; then
+                insmod /lib/modules/4.9.84/extra/88x2cu.ko rtw_regd_src=1 rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 rtw_ampdu_enable=1 rtw_tx_ampdu_amsdu=1 rtw_trx_path_bmp=0x22 \
+                    || modprobe "$driver" rtw_regd_src=1 rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 rtw_ampdu_enable=1 rtw_tx_ampdu_amsdu=1 rtw_trx_path_bmp=0x22
+            else
+                modprobe "$driver" rtw_regd_src=1 rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0 rtw_ampdu_enable=1 rtw_tx_ampdu_amsdu=1 rtw_trx_path_bmp=0x22
+            fi
+        else
+            modprobe "$driver" rtw_tx_pwr_by_rate=0 rtw_tx_pwr_lmt_enable=0
+        fi
+
+        if echo "$driver" | grep -q "88XXau"; then
+            iw wlan0 set txpower fixed $((-wlanpwr))
+        else
+            iw wlan0 set txpower fixed $wlanpwr
+        fi
+        ;;
+
+    start)
+        /usr/bin/adapter stop
+        set_config
+
+        hostapd /tmp/hostapd.conf -B
+        # Seed a valid TX-power target before aalink can poison it.
+        # With no station associated aalink evaluates its PWR_* table at used_rssi=0,
+        # which indexes out of range and yields txpwr_set_mbm = -2147483648 (INT32_MIN).
+        # The driver clamps that to its floor (utgt -18 => 12 dBm), and a 12 dBm beacon
+        # is too weak for the station to hear -> it never associates -> used_rssi stays 0.
+        # That deadlock does NOT self-recover: the poisoned target persists in the driver
+        # even after aalink is stopped, so only an explicit write breaks it. Measured
+        # 12 dBm vs 29 dBm here -- a 33 dB deficit. aalink takes over once a STA links.
+        sleep 2; iw dev wlan0 set txpower fixed 2900 >/dev/null 2>&1
+        i=0
+        while [ $i -lt 20 ]; do
+            info="$(iw dev wlan0 info 2>/dev/null)"
+            echo "$info" | grep -q "type AP" && echo "$info" | grep -q "channel" && break
+            i=$((i+1)); sleep 1
+        done
+        echo "$info" | grep -q "type AP" && echo "$info" | grep -q "channel" || exit 1
+
+        # AP already starts on $chan (from set_config) with the matching VHT
+        # center; no forced switch to the old hardwired 5825/ch165 (illegal in
+        # DE). air_man_ap still does runtime channel management via wlanchan.
+        :
+
+        if [ -x /usr/bin/hostapd_cli ]; then
+            if [ -f /var/run/hostapd_cli.wlan0.pid ]; then
+                kill -9 $(cat /var/run/hostapd_cli.wlan0.pid) 2>/dev/null
+                rm -f /var/run/hostapd_cli.wlan0.pid
+            fi
+            hostapd_cli -B -i wlan0 -a /usr/bin/adapter -r -P /var/run/hostapd_cli.wlan0.pid
+        fi
+
+        # Assign the AP gateway IP BEFORE udhcpd — else udhcpd fails to bind
+        # ("is interface wlan0 up and configured?: Cannot assign requested address")
+        # and no station ever gets a DHCP lease (ip=0.0.0.0 -> no video routed ->
+        # black screen). air_man used to set this; it's disabled, so do it here.
+        ifconfig wlan0 192.168.0.1 netmask 255.255.255.0 up
+        udhcpd -S /etc/udhcpd.conf
+        sleep 2
+        route_manager
+        start_netmon
+        ;;
+
+    stop)
+        kill -9 $(pidof udhcpd) 2> /dev/null
+        kill -9 $(pidof hostapd) 2> /dev/null
+        if [ -f /var/run/hostapd_cli.wlan0.pid ]; then
+            kill -9 $(cat /var/run/hostapd_cli.wlan0.pid) 2>/dev/null
+            rm -f /var/run/hostapd_cli.wlan0.pid
+        fi
+        stop_netmon
+        ifconfig wlan0 down
+        [ -e /var/run/hostapd/wlan0 ] && rm -f /var/run/hostapd/wlan0
+        sleep 1
+        route_manager
+        ;;
+
+    route)
+        route_manager
+        ;;
+
+    *)
+        # hostapd_cli action events: <ifname> <event> [args...]
+        if [ -n "$2" ]; then
+            EVENT="$2"
+            case "$EVENT" in
+                AP-STA-CONNECTED*|AP-STA-DISCONNECTED*)
+                    case "$EVENT" in AP-STA-CONNECTED*) pin_gs_arp "$3" ;; *) unpin_gs_arp ;; esac
+                    reset_single_ip_dhcp "$1"
+                    route_manager
+                    ;;
+                AP-ENABLED|AP-DISABLED)
+                    route_manager
+                    ;;
+                *)
+                    ;;
+            esac
+            exit 0
+        fi
+        echo "Usage: $0 {setup|start|stop|route}"
+        exit 1
+        ;;
+esac

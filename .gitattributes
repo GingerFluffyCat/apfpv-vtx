@@ -11,3 +11,4 @@ vtx-msposd/msposd_patched binary
 vtx-msposd/msposd_stock binary
 image/flash-restore.sh text eol=lf
 vtx-aalink/aalink binary
+config-snapshots/**/adapter text eol=lf
