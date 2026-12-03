@@ -267,6 +267,7 @@ RTL8812CU), single-antenna, as the most stable link so far:
 |--------|-----|
 | `/etc/udhcpd.conf` `opt lease 20` -> `86400` | 20 s lease = renewal every 10 s; one lost renewal and Android drops the Wi-Fi network. The pool is one address that `adapter` pins anyway. |
 | `PWR_CU` = `29,29,29,29,29,29,27,24,21` dBm (MCS -4..4) + stock MCS5-7 | The 100 mW PA clips at power index 127: MCS4 @ 29 dBm = **100 % loss** (beacons still arrive, so clients look connected with no video), @ 26 marginal, @ 23 clean; MCS3 @ 29 = 60 % loss, @ 26 clean; MCS0-2 clean @ 29. Table sits ~2 dB under each limit. **29 dBm exceeds the EU 5 GHz limit (200 mW EIRP)** — your call. |
+| `video0.qpDelta` removed (majestic default `-4`) | greg ships `-12`, which makes every IDR visibly blocky; the ground now requests an IDR after every dropout, so this matters more. |
 | video `1472x816 @ 120` + `isp.exposure: 8` | The IMX415's native 120 fps mode, no scaling, encoder ~84 %. 1080p90 runs the encoder at ~110 % with frame drops; an 11 ms exposure caps 120 fps at ~90 (a 120 fps frame lasts 8.33 ms). 1080p120 isn't possible (falls back to 1472x816). |
 
 ```sh

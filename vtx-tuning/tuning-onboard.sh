@@ -47,7 +47,10 @@ apply)
   done
   sed -i 's/^opt lease .*/opt lease 86400/' /etc/udhcpd.conf
   sed -i "s/^PWR_CU=.*/PWR_CU=$PWR/" /etc/aalink.conf
+  # video0.qpDelta is DROPPED so majestic's default (-4) applies: the -12 greg ships makes every
+  # IDR visibly blocky, and the ground now asks for an IDR after every dropout.
   awk 'BEGIN{v=0;i=0} /^[a-z]/{v=($0 ~ /^video0:/); i=($0 ~ /^isp:/)}
+       v && /^  qpDelta:/{next}
        v && /^  size:/{sub(/size: *[0-9x]+/,"size: 1472x816")}
        v && /^  fps:/{sub(/fps: *[0-9]+/,"fps: 120")}
        i && /^  exposure:/{sub(/exposure: *[0-9]+/,"exposure: 8")} {print}' \
@@ -68,7 +71,7 @@ revert)
 status)
   echo "lease: $(grep '^opt lease' /etc/udhcpd.conf)"
   echo "$(grep '^PWR_CU=' /etc/aalink.conf)"
-  echo "video0: $(grep -A12 '^video0:' /etc/majestic.yaml | grep -E 'size|fps' | tr -s ' \n' ' ')| isp $(grep -A3 '^isp:' /etc/majestic.yaml | grep exposure | tr -s ' ')"
+  echo "video0: $(grep -A12 '^video0:' /etc/majestic.yaml | grep -E 'size|fps|qpDelta' | tr -s ' \n' ' ')| isp $(grep -A3 '^isp:' /etc/majestic.yaml | grep exposure | tr -s ' ') (no qpDelta = default -4)"
   F=/proc/mi_modules/mi_venc/mi_venc0
   [ -r $F ] && echo "encoder: $(awk '/UtilHw/{getline; print $NF"%"}' $F) load, $(awk '/Fps_1s/{getline; print $9}' $F) fps out"
   echo "aalink now: $(grep -E '^(mcs|txpwr_dbm)=' /tmp/aalink_ext.msg 2>/dev/null | tr '\n' ' ')"
